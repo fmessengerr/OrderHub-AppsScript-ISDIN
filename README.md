@@ -2,12 +2,9 @@
 
 > **Configura, no programes. Revisa excepciones, no documentos.**
 
-El mismo Order Hub Contratos de la versión Python, reescrito para que **todo corra dentro de Google**: sin servidor,
-sin Cloud Run y sin instalar nada en el computador de Facturación. Google ejecuta el código en sus servidores, pegado a
-la cuenta: la planilla guarda el maestro y los registros, Drive guarda las OC y los CSV, y Gmail trae los adjuntos.
+
 
 **Exactitud demostrada:** los 20 casos del golden set (`golden/casos.yaml`, incluido en esta carpeta) dan el **mismo CSV byte a byte** que la
-versión Python, incluidos los PDF de Cruz Verde y Ahumada, el HTML de Salcobrand y los casos con Datos logísticos.
 
 ## Qué hay aquí
 
