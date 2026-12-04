@@ -1,0 +1,39 @@
+# Formato: Paris (Cencosud) — XLSX tabular "ORDENES_DE_COMPRA", 38 columnas, 1 fila por línea.
+cliente: PARIS
+alias: Paris
+version: 1
+solicitante: "11023266"        # Destinatarios: PARIS (Id_origen) — supuesto Q3, confirmar con ISDIN
+lista_maestro: PARIS           # Product_Codigos.Cliente = "PARIS" (código = SKU Paris)
+csv_prefijo: PARIS_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["N° Orden", "SKU Paris", "eanproveed1"]
+
+lector: tabla_excel
+
+campos:
+  oc: "N° Orden"                       # viene como float (550975.0) → texto_id lo deja "550975"
+  fecha_oc: "Emitida"
+  codigo_local: "Cód. Local Entrega"
+  codigo_cliente: "SKU Paris"
+  ean: "eanproveed1"
+  product_id: "Cód. Prod. Prov."       # mezcla PRODUCT ID y material ISDIN → se prueba como ambas llaves
+  material_impreso: "Cód. Prod. Prov."
+  descripcion: "Descripción"
+  cantidad: "Solicitado"
+  precio: "Costo Neto"
+# "Comentario" contiene datos personales: NO se mapea (y por eso tampoco aparece en la evidencia).
+
+llaves: [ean, codigo_cliente, product_id, material_impreso]
+# Sin fecha de entrega explícita: ISDIN (Q4) indica no tomar «Fecha Vigencia» ni «Fecha Vto.»; la completa el usuario.
+pedir_al_usuario: [fecha_entrega]
+
+destino:
+  modo: MAPA
+  campo: codigo_local
+  mapa: {"12": "31125457"}             # local 12 = CD Renca; otro local → único destino de Paris (ISDIN Q3)
+
+notas: >
+  60 líneas, 1 OC (550975). Descripciones con caracteres de control escapados ("_x0091_"): el
+  mapeador los limpia. 11 líneas no están en el maestro reducido (caso esperado, no es un bug).

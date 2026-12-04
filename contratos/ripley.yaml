@@ -1,0 +1,34 @@
+# Formato: Ripley — XLSX tabular, 37 columnas, 1 fila por línea. Cabeceras rotas ("Dimensi�n").
+cliente: RIPLEY
+alias: Ripley
+version: 1
+solicitante: "11056263"        # Destinatarios: RIPLEY (Id_origen) — supuesto Q3
+lista_maestro: RIPLEY
+csv_prefijo: RIPLEY_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["Numero OC", "Cod Art Ripley", "Cant Solicitada"]
+
+lector: tabla_excel
+
+campos:
+  oc: "Numero OC"
+  fecha_oc: "Fecha Generacion"
+  fecha_entrega: "Fecha Entrega"
+  codigo_local: "Cod Suc Entrega"
+  codigo_cliente: "Cod Art Ripley"
+  ean: "UPC"
+  product_id: "Cod Art Proveedor (Case Pack)"         # verificado: 2970 / 1510 son PRODUCT ID del maestro
+  material_impreso: "Cod Art Proveedor (Case Pack)"   # algunas filas traen el material (690032988)
+  descripcion: "Desc Art Ripley"
+  cantidad: "Cant Solicitada"
+  precio: "Costo Neto Unitario"
+
+llaves: [ean, codigo_cliente, product_id, material_impreso]
+
+destino:
+  modo: UNICO
+  id_destino: "31125456"         # Destinatarios: RIPLEY
+
+notas: "OC 2325262, 12 líneas, Σ unidades 924."

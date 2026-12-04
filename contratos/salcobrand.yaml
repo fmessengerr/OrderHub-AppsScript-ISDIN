@@ -1,0 +1,40 @@
+# Formato: Salcobrand — "falso XLS" (HTML). Página 1: Rubro|Producto|Descripcion|UEM|Cantidad|Codigo de BARRA.
+# La tabla termina en "Total Unidades:"; la página 2 (con precios) se ignora.
+# Bug B3 del original: la columna antes de "Cantidad" es UEM (unidad de empaque), NO precio.
+cliente: SALCOBRAND
+alias: Salcobrand
+version: 1
+solicitante: "11019294"        # Destinatarios: SALCOBRAND — supuesto Q3
+lista_maestro: SB
+csv_prefijo: SALCOBRAND_Pedidos_
+
+huella:
+  ext: [xls]
+  contiene: ["ORDEN DE COMPRA PROVEEDOR", "Codigo de BARRA", "Glosa"]
+
+lector: html_xls
+
+cabecera:
+  oc: "etiqueta:Numero de Orden"
+  fecha_oc: "Fecha Emision\\s*:\\s*\\|?\\s*(\\d{2}/\\d{2}/\\d{4})"
+  fecha_entrega: "Fecha Despacho\\s*:\\s*\\|?\\s*(\\d{2}/\\d{2}/\\d{4})"
+  destino_texto: "etiqueta:Glosa"
+  local_envio: "etiqueta:Local Envio"           # no canónico → Cabecera.extra
+
+campos:
+  codigo_cliente: "Producto"
+  descripcion: "Descripcion"
+  cantidad: "Cantidad"
+  ean: "Codigo de BARRA"
+
+llaves: [ean, codigo_cliente]
+
+destino:
+  modo: TEXTO
+  mapa: {"IMOLOG": "31125175"}    # Glosa con "IMOLOG" → destino IMOLOG
+  por_defecto: "11019294"
+
+reglas:
+  oai: true    # OAI disponible solo para Cruz Verde, Salcobrand y Ahumada (Q&A ISDIN 04/11); la marca Facturación
+
+notas: "COULD. Históricos reproducibles: 8815368, 8815371, 8815372, 8815376, 8815377, 8815384."

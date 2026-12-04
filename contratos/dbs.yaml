@@ -1,0 +1,33 @@
+# Formato: DBS — XLSX tabular (parece más un aviso de despacho que una OC: V15 lo advierte).
+cliente: DBS
+alias: DBS
+version: 1
+solicitante: "11090279"        # Destinatarios: DBS — supuesto Q3
+lista_maestro: null
+csv_prefijo: DBS_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["CodigoArticuloDBS", "CodigoArticuloProveedor", "NumeroOC"]
+
+lector: tabla_excel
+
+campos:
+  oc: "NumeroOC"
+  codigo_local: "CodigoLocal"
+  ean: "CodigoArticuloProveedor"
+  descripcion: "DescripcionArticuloProv"
+  cantidad: "CantidadContenida"
+  precio: "PrecioUnitario"
+
+llaves: [ean]
+pedir_al_usuario: [fecha_entrega]
+
+destino:
+  modo: UNICO
+  id_destino: "31126743"
+
+reglas:
+  documento_dudoso: "parece un packing list: trae bultos, lote y vencimiento"   # V15: avisa, no bloquea (Q5 aún sin respuesta de ISDIN)
+
+notas: "COULD. OC 64193."

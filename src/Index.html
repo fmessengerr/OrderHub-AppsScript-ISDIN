@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>Order Hub · ISDIN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+  <?!= incluir('Estilos') ?>
+  <!-- pdf.js lee los PDF con texto en el navegador (mismo resultado que pdfplumber en la versión Python). -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+  <script>var agruparLineasPdf = <?!= fuenteLineasPdf() ?>;</script>
+</head>
+<body>
+<div class="app">
+  <nav class="lateral" aria-label="Secciones">
+    <img src="<?!= incluir('LogoBlanco') ?>" alt="ISDIN">
+    <button data-vista="inicio" aria-current="page">Cargar OC</button>
+    <button data-vista="ordenes">Órdenes <span class="contador oculto" id="nav-pendientes"></span></button>
+    <button data-vista="exportar">Exportar a SAP</button>
+    <button data-vista="historial">Historial</button>
+    <button data-vista="plantillas">Plantillas</button>
+    <div class="cuenta" id="cuenta"></div>
+  </nav>
+
+  <main>
+    <div id="sin-config" class="aviso error oculto">
+      Order Hub aún no está configurado. Abra la planilla de Order Hub y use el menú <b>Order Hub → Configurar por primera vez</b>
+      y luego <b>Importar maestro desde un Excel de Drive…</b>.
+    </div>
+    <div id="error-global" class="aviso error oculto"></div>
+
+    <!-- ============================================================ CARGAR -->
+    <section class="vista activa" id="v-inicio">
+      <div class="cabecera">
+        <h1>Cargar órdenes de compra</h1>
+        <p id="estado-inicio">Excel, CSV, PDF (con texto o escaneado), imágenes o texto pegado. Cada cliente se reconoce solo.</p>
+      </div>
+
+      <div class="zona" id="zona">
+        <p><b>Arrastre aquí las OC</b> o</p>
+        <label class="btn principal">Elegir archivos<input type="file" id="archivos" multiple hidden
+          accept=".xlsx,.xlsm,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.gif,.tif,.tiff,.bmp,.txt,.htm,.html"></label>
+        <p class="suave">Quedan guardadas en la carpeta «Bandeja» de Drive y se leen de inmediato.</p>
+      </div>
+      <ul class="progreso" id="progreso"></ul>
+
+      <details style="margin-top:14px">
+        <summary>Pegar el texto de una OC (correo, WhatsApp, tabla copiada)</summary>
+        <div style="margin-top:8px">
+          <textarea id="texto-pegado" placeholder="Pegue aquí el texto de la orden de compra…"></textarea>
+          <div class="fila" style="margin-top:6px">
+            <input type="text" id="texto-titulo" placeholder="Nombre (opcional)">
+            <button class="btn" id="btn-texto">Agregar y leer</button>
+          </div>
+        </div>
+      </details>
+
+      <h2>Bandeja de Drive</h2>
+      <div class="fila separa">
+        <div class="fila">
+          <button class="btn principal" id="btn-analizar-sel">Leer seleccionadas</button>
+          <button class="btn" id="btn-refrescar">Actualizar</button>
+          <button class="btn" id="btn-gmail">Traer adjuntos de Gmail (etiqueta «OC»)</button>
+        </div>
+        <label class="suave"><input type="checkbox" id="gmail-auto"> Revisar Gmail cada 15 min</label>
+      </div>
+      <div class="tabla-scroll" style="margin-top:10px">
+        <table>
+          <thead><tr><th><input type="checkbox" id="sel-todas" aria-label="Seleccionar todas"></th><th>Archivo</th><th>Recibido</th><th class="num">Tamaño</th><th></th></tr></thead>
+          <tbody id="bandeja"><tr><td colspan="5" class="suave">Cargando…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="suave" id="enlaces"></p>
+    </section>
+
+    <!-- ============================================================ ÓRDENES -->
+    <section class="vista" id="v-ordenes">
+      <div class="cabecera">
+        <h1>Órdenes en revisión</h1>
+        <p id="estado-ordenes">Revise solo las excepciones: lo que el sistema resolvió solo ya está listo.</p>
+      </div>
+      <div id="sin-ocs" class="aviso">No hay órdenes en revisión. Cárguelas en «Cargar OC».</div>
+      <div class="ordenes" id="ordenes">
+        <div>
+          <div class="lista-oc" id="lista-oc" role="listbox" aria-label="Órdenes"></div>
+          <p><button class="btn chico" id="btn-vaciar">Quitar todas de la revisión</button></p>
+        </div>
+        <div id="detalle-oc"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ EXPORTAR -->
+    <section class="vista" id="v-exportar">
+      <div class="cabecera">
+        <h1>Exportar a SAP</h1>
+        <p>Un CSV por cliente, con las OC listas. Se verifica de forma independiente antes de guardarse.</p>
+      </div>
+      <div class="fila">
+        <button class="btn" id="btn-vista">Ver vista previa</button>
+        <button class="btn principal" id="btn-confirmar">Generar CSV y registrar</button>
+      </div>
+      <div id="exportar"></div>
+    </section>
+
+    <!-- ============================================================ HISTORIAL -->
+    <section class="vista" id="v-historial">
+      <div class="cabecera">
+        <h1>Historial</h1>
+        <p>Cada OC exportada, con su CSV y su registro de auditoría (pestaña «Log_Auditoria» de la planilla).</p>
+      </div>
+      <div class="cifras" id="cifras-historial"></div>
+      <div class="tabla-scroll">
+        <table>
+          <thead><tr><th>Fecha</th><th>Cliente</th><th>OC</th><th class="num">Líneas</th><th class="num">Auto</th><th class="num">Manual</th><th class="num">Omitidas</th><th>Usuario</th><th>CSV</th><th></th></tr></thead>
+          <tbody id="historial"></tbody>
+        </table>
+      </div>
+      <h2>Archivos cargados</h2>
+      <div class="tabla-scroll" style="max-height:300px">
+        <table>
+          <thead><tr><th>Fecha</th><th>Cliente</th><th>Archivo</th><th>Vía</th><th>Resultado</th><th>OC</th><th>Detalle</th></tr></thead>
+          <tbody id="cargas"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ PLANTILLAS -->
+    <section class="vista" id="v-plantillas">
+      <div class="cabecera">
+        <h1>Plantillas de cliente</h1>
+        <p>Configura, no programes: un cliente nuevo se incorpora describiendo su formato. Se prueba con un archivo de ejemplo antes de guardarse.</p>
+      </div>
+      <h2>1. Archivo de ejemplo</h2>
+      <div class="fila">
+        <label class="campo">Archivo de la bandeja<select id="pl-archivo"></select></label>
+        <button class="btn" id="pl-leer">Ver contenido</button>
+      </div>
+      <div id="pl-estructura"></div>
+
+      <h2>2. Datos del cliente</h2>
+      <div class="fila">
+        <label class="campo">Clave (MAYÚSCULAS)<input type="text" id="pl-cliente" placeholder="FARMACIA_X"></label>
+        <label class="campo">Nombre<input type="text" id="pl-alias" placeholder="Farmacia X"></label>
+        <label class="campo">Solicitante SAP (Destinatarios)<select id="pl-solicitante"></select></label>
+        <label class="campo">Destino<select id="pl-destino"></select></label>
+        <label class="campo">Lista del maestro (código cliente)<select id="pl-lista"></select></label>
+      </div>
+
+      <h2>3. Columnas (planillas)</h2>
+      <p class="suave">Haga clic en la fila de cabecera de la tabla de arriba; luego elija qué columna es cada dato.</p>
+      <div class="fila" id="pl-campos"></div>
+      <div class="fila" style="margin-top:10px">
+        <label class="campo">Pedir a Facturación
+          <span><label><input type="checkbox" id="pl-pedir-oc"> Nº de OC</label> <label><input type="checkbox" id="pl-pedir-fecha" checked> Fecha de entrega</label></span></label>
+        <label class="campo">Formato de números<select id="pl-numero"><option value="cl">Chileno (1.234,5)</option><option value="us">Inglés (1,234.5)</option></select></label>
+      </div>
+
+      <h2>4. Plantilla</h2>
+      <p class="suave">Se arma sola con los pasos anteriores. Para un PDF, escriba aquí la «fila_regex» (vea los contratos de Ahumada o Cruz Verde como ejemplo).</p>
+      <textarea id="pl-json" style="min-height:220px"></textarea>
+      <div class="fila" style="margin-top:8px">
+        <button class="btn" id="pl-armar">Rearmar desde el formulario</button>
+        <button class="btn" id="pl-probar">Probar con el ejemplo</button>
+        <button class="btn principal" id="pl-guardar">Guardar plantilla</button>
+        <label class="campo">Partir de una plantilla existente<select id="pl-base"></select></label>
+      </div>
+      <div id="pl-resultado"></div>
+    </section>
+  </main>
+</div>
+<div class="cargando oculto" id="cargando">Trabajando…</div>
+<datalist id="productos"></datalist>
+<?!= incluir('App') ?>
+</body>
+</html>

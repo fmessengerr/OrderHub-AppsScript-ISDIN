@@ -1,0 +1,28 @@
+# Formato: Mediven — XLSX mínimo: solo material ISDIN, descripción y cantidad. Sin nº de OC ni fechas.
+cliente: MEDIVEN
+alias: Mediven
+version: 1
+solicitante: "11059182"        # Destinatarios: MEDIVEN — supuesto Q3
+lista_maestro: null
+csv_prefijo: MEDIVEN_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["Codigo", "Descripcion", "Cant", "CostoPP"]
+
+lector: tabla_excel
+
+campos:
+  material_impreso: "Codigo"
+  descripcion: "Descripcion"
+  cantidad: "Cant"
+  precio: "Precio"
+
+llaves: [material_impreso]
+pedir_al_usuario: [oc, fecha_entrega]
+
+destino:
+  modo: UNICO
+  id_destino: "31125190"
+
+notas: "COULD. 27 líneas; el usuario debe indicar el nº de OC."

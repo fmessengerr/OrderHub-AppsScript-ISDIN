@@ -1,0 +1,756 @@
+<script>
+/* Order Hub · interfaz. La página guarda las OC en revisión; cada decisión la aplica y valida el servidor. */
+(function () {
+  'use strict';
+  var PDF_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  var CLAVE_LOCAL = 'orderhub_ocs_v1';
+  var NOMBRES_ESTADO = {
+    OK_AUTO: 'Automática', OK_APRENDIDO: 'Aprendida', OK_MANUAL: 'Corregida', REVISAR_CONFLICTO: 'Conflicto',
+    REVISAR_CANTIDAD: 'Revisar cantidad', SIN_CRUCE: 'Sin cruce', OMITIDA: 'Omitida', PENDIENTE: 'Pendiente',
+  };
+  var SEMAFORO = { VERDE: 'Lista', AMBAR: 'Por revisar', ROJO: 'Bloqueada' };
+  var OK = ['OK_AUTO', 'OK_APRENDIDO', 'OK_MANUAL'];
+  var PENDIENTES = ['PENDIENTE', 'SIN_CRUCE', 'REVISAR_CONFLICTO', 'REVISAR_CANTIDAD'];
+
+  var E = { inicio: null, ocs: [], sel: 0, linea: null, filtro: 'revisar', pdf: {}, estructura: null, cabeceraPl: null };
+
+  // ------------------------------------------------------------------ utilidades
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function miles(n) { return String(n === null || n === undefined ? '' : n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function dma(iso) { return iso ? iso.split('-').reverse().join('/') : ''; }
+  function fechaHora(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' });
+  }
+  var ocupados = 0;
+  function ocupado(delta, texto) {
+    ocupados = Math.max(0, ocupados + delta);
+    $('cargando').textContent = texto || 'Trabajando…';
+    $('cargando').classList.toggle('oculto', ocupados === 0);
+  }
+  function llamar(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (ok, mal) {
+      google.script.run
+        .withSuccessHandler(function (r) { if (r && r.ok) ok(r.datos); else mal(new Error(r ? r.error : 'Sin respuesta del servidor')); })
+        .withFailureHandler(function (e) { mal(e instanceof Error ? e : new Error(String(e))); })[fn].apply(null, args);
+    });
+  }
+  function errorGlobal(e) {
+    var caja = $('error-global');
+    caja.textContent = e ? (e.message || String(e)) : '';
+    caja.classList.toggle('oculto', !e);
+    if (e) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function guardarLocal() {
+    try { localStorage.setItem(CLAVE_LOCAL, JSON.stringify(E.ocs)); } catch (e) { /* almacenamiento no disponible */ }
+  }
+  function cargarLocal() {
+    try { var v = localStorage.getItem(CLAVE_LOCAL); return v ? JSON.parse(v) : []; } catch (e) { return []; }
+  }
+  function alias(cliente) {
+    var c = (E.inicio && E.inicio.clientes || []).filter(function (x) { return x.cliente === cliente; })[0];
+    return c ? c.alias : cliente;
+  }
+  function contratoUI(cliente) {
+    return (E.inicio && E.inicio.clientes || []).filter(function (x) { return x.cliente === cliente; })[0] || {};
+  }
+  function descargar(nombre, contenido, tipo, conBom) {
+    var partes = conBom ? ['﻿', contenido] : [contenido];
+    var url = URL.createObjectURL(new Blob(partes, { type: tipo || 'text/csv' }));
+    var a = document.createElement('a');
+    a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+  function aBase64(archivo) {
+    return new Promise(function (ok, mal) {
+      var r = new FileReader();
+      r.onload = function () { ok(String(r.result).split(',')[1] || ''); };
+      r.onerror = function () { mal(new Error('No se pudo leer ' + archivo.name)); };
+      r.readAsDataURL(archivo);
+    });
+  }
+  function base64ABytes(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  // ------------------------------------------------------------------ PDF con pdf.js (mismo armado de líneas que el motor)
+  async function lineasDePdf(bytes) {
+    if (!window.pdfjsLib) throw new Error('No se cargó el lector de PDF (pdf.js). Revise la conexión a internet.');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER;
+    var doc = await pdfjsLib.getDocument({ data: bytes }).promise;
+    var paginas = [];
+    var alturas = [];
+    for (var p = 1; p <= doc.numPages; p++) {
+      var pagina = await doc.getPage(p);
+      var contenido = await pagina.getTextContent();
+      alturas.push(pagina.view[3] - pagina.view[1]);
+      paginas.push(contenido.items.map(function (it) {
+        return { str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height };
+      }));
+    }
+    return agruparLineasPdf(paginas, alturas);
+  }
+  async function lineasParaArchivo(item) {
+    if (item.ext !== 'pdf') return null;
+    if (E.pdf[item.id]) return E.pdf[item.id];
+    var b64 = await llamar('apiPdfBase64', item.id);
+    try {
+      E.pdf[item.id] = await lineasDePdf(base64ABytes(b64));
+    } catch (e) {
+      E.pdf[item.id] = [];           // PDF protegido o dañado: el servidor intentará con OCR
+    }
+    return E.pdf[item.id];
+  }
+
+  // ------------------------------------------------------------------ navegación
+  function ir(vista) {
+    document.querySelectorAll('nav.lateral button').forEach(function (b) {
+      if (b.dataset.vista === vista) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.vista').forEach(function (s) { s.classList.toggle('activa', s.id === 'v-' + vista); });
+    if (vista === 'ordenes') pintarOrdenes();
+    if (vista === 'historial') cargarHistorial();
+    if (vista === 'plantillas') prepararPlantillas();
+    errorGlobal(null);
+  }
+
+  // ------------------------------------------------------------------ inicio
+  async function iniciar() {
+    E.ocs = cargarLocal();
+    ocupado(1, 'Cargando Order Hub…');
+    try {
+      E.inicio = await llamar('apiInicio');
+      $('cuenta').textContent = E.inicio.usuario || '';
+      if (!E.inicio.configurado) { $('sin-config').classList.remove('oculto'); return; }
+      $('productos').innerHTML = E.inicio.productos.map(function (p) {
+        return '<option value="' + esc(p[0]) + '">' + esc(p[1] + (p[2] ? ' · EAN ' + p[2] : '') + (p[3] ? ' · (datos logísticos)' : '')) + '</option>';
+      }).join('');
+      $('gmail-auto').checked = !!E.inicio.gmail_auto;
+      $('enlaces').innerHTML = 'Carpeta en Drive: <a href="' + esc(E.inicio.carpeta) + '" target="_blank" rel="noopener">Order Hub</a> · ' +
+        'Registros: <a href="' + esc(E.inicio.planilla) + '" target="_blank" rel="noopener">planilla</a> · Maestro: ' +
+        miles(E.inicio.productos.length) + ' productos' + (E.inicio.logistico ? ' (con Datos logísticos)' : '');
+      pintarBandeja(E.inicio.bandeja);
+      pintarContador();
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  function pintarBandeja(items) {
+    E.bandeja = items;
+    var cuerpo = $('bandeja');
+    if (!items.length) { cuerpo.innerHTML = '<tr><td colspan="5" class="suave">La bandeja está vacía.</td></tr>'; return; }
+    var leidos = {};
+    E.ocs.forEach(function (oc) { leidos[oc.archivo.ruta] = true; });
+    cuerpo.innerHTML = items.map(function (it, i) {
+      return '<tr><td><input type="checkbox" data-i="' + i + '"' + (it.admitido ? '' : ' disabled') + '></td>' +
+        '<td><a href="' + esc(it.url) + '" target="_blank" rel="noopener">' + esc(it.nombre) + '</a>' +
+        (leidos[it.id] ? ' <span class="etq OK_AUTO">en revisión</span>' : '') + (it.admitido ? '' : ' <span class="etq INFO">no admitido</span>') + '</td>' +
+        '<td>' + esc(fechaHora(it.fecha)) + '</td><td class="num">' + miles(Math.round(it.tamano / 1024)) + ' KB</td>' +
+        '<td><button class="btn chico" data-leer="' + i + '"' + (it.admitido ? '' : ' disabled') + '>Leer</button> ' +
+        '<button class="btn chico" data-quitar="' + i + '" title="Enviar a la papelera de Drive">Quitar</button></td></tr>';
+    }).join('');
+  }
+
+  async function refrescarBandeja() {
+    try { pintarBandeja(await llamar('apiBandeja')); } catch (e) { errorGlobal(e); }
+  }
+
+  function filaProgreso(nombre) {
+    var li = document.createElement('li');
+    li.innerHTML = '<b>' + esc(nombre) + '</b> <span class="suave">· leyendo…</span>';
+    $('progreso').prepend(li);
+    return {
+      bien: function (txt) { li.innerHTML = '<span class="etq OK_AUTO">Leída</span> <b>' + esc(nombre) + '</b> · ' + esc(txt); },
+      mal: function (txt) { li.innerHTML = '<span class="etq SIN_CRUCE">No se leyó</span> <b>' + esc(nombre) + '</b> · ' + esc(txt); },
+      preguntar: function (det, item) {
+        var opciones = E.inicio.clientes.map(function (c) { return '<option value="' + esc(c.cliente) + '">' + esc(c.alias) + '</option>'; }).join('');
+        var pista = det && det.length && det[0].puntaje > 0 ? ' Se parece a ' + esc(det[0].alias) + ' (' + esc(det[0].motivo) + ').' : '';
+        li.innerHTML = '<span class="etq REVISAR">¿De qué cliente es?</span> <b>' + esc(nombre) + '</b> · No se reconoce el formato.' + pista +
+          ' <select>' + opciones + '</select> <button class="btn chico">Leer como este cliente</button>';
+        if (det && det[0]) li.querySelector('select').value = det[0].cliente;
+        li.querySelector('button').onclick = function () { analizar(item, li.querySelector('select').value, this.fila); }.bind({ fila: this });
+      },
+    };
+  }
+
+  /** Lee un archivo de la bandeja y suma sus OC a la revisión. */
+  async function analizar(item, cliente, fila) {
+    fila = fila || filaProgreso(item.nombre);
+    try {
+      var lineas = await lineasParaArchivo(item);
+      var r = await llamar('apiAnalizar', item.id, cliente || null, lineas);
+      if (r.sin_cliente) { fila.preguntar(r.deteccion, item); return; }
+      E.ocs = E.ocs.filter(function (oc) { return oc.archivo.ruta !== item.id; });
+      r.ocs.forEach(function (x) { E.ocs.push(x.oc); });
+      var lote = await llamar('apiLote', E.ocs);
+      E.ocs = lote.map(function (x) { return x.oc; });
+      guardarLocal();
+      pintarContador();
+      var resumen = r.ocs.map(function (x) {
+        var s = x.resumen;
+        return alias(s.cliente) + ' OC ' + (s.oc || 'sin número') + ': ' + s.lineas_total + ' líneas, ' +
+          (s.pendientes ? s.pendientes + ' por revisar' : 'todas resueltas');
+      }).join(' · ');
+      fila.bien(resumen + (r.ocr ? ' (leída con OCR)' : ''));
+      pintarBandeja(E.bandeja || []);
+    } catch (e) {
+      fila.mal(e.message);
+    }
+  }
+
+  async function subirArchivos(lista) {
+    for (var i = 0; i < lista.length; i++) {
+      var archivo = lista[i];
+      var fila = filaProgreso(archivo.name);
+      try {
+        var lineas = null;
+        if (/\.pdf$/i.test(archivo.name)) {
+          try { lineas = await lineasDePdf(new Uint8Array(await archivo.arrayBuffer())); } catch (e) { lineas = []; }
+        }
+        var item = await llamar('apiSubir', archivo.name, await aBase64(archivo), archivo.type || 'application/octet-stream');
+        if (lineas) E.pdf[item.id] = lineas;
+        await analizar(item, null, fila);
+      } catch (e) {
+        fila.mal(e.message);
+      }
+    }
+    refrescarBandeja();
+  }
+
+  function pintarContador() {
+    var n = E.ocs.reduce(function (s, oc) { return s + oc.lineas.filter(function (ln) { return PENDIENTES.indexOf(ln.estado) >= 0; }).length; }, 0);
+    var b = $('nav-pendientes');
+    b.textContent = n;
+    b.classList.toggle('oculto', !n);
+  }
+
+  // ------------------------------------------------------------------ órdenes
+  function resumenLocal(oc) {
+    var pend = oc.lineas.filter(function (ln) { return PENDIENTES.indexOf(ln.estado) >= 0; }).length;
+    var bloqueada = oc.motivos.some(function (m) { return m.severidad === 'BLOQUEA'; });
+    var csv = oc.lineas.filter(function (ln) { return OK.indexOf(ln.estado) >= 0 && ln.material; });
+    return { pendientes: pend, bloqueada: bloqueada, semaforo: bloqueada ? 'ROJO' : (pend ? 'AMBAR' : 'VERDE'), csv: csv.length,
+      unidades: csv.reduce(function (s, ln) { return s + (ln.cantidad || 0); }, 0) };
+  }
+
+  function blister(nLineas) {
+    if (!nLineas) return '<p class="blister-nota">Ninguna línea va a SAP todavía.</p>';
+    var html = '<div class="blisters" aria-label="' + nLineas + ' líneas en pedidos de 13">';
+    for (var i = 0; i < nLineas; i += 13) {
+      var llenas = Math.min(13, nLineas - i);
+      html += '<div class="blister" title="Pedido SAP ' + (i / 13 + 1) + ': ' + llenas + ' líneas">';
+      for (var k = 0; k < 13; k++) html += '<span class="cav' + (k < llenas ? ' llena' : '') + '"></span>';
+      html += '</div>';
+    }
+    var pedidos = Math.ceil(nLineas / 13);
+    return html + '</div><p class="blister-nota">' + nLineas + ' líneas → ' + pedidos + (pedidos === 1 ? ' pedido SAP' : ' pedidos SAP') + ' (máximo 13 líneas por pedido).</p>';
+  }
+
+  function motivosHtml(motivos) {
+    if (!motivos || !motivos.length) return '';
+    return '<ul class="motivos">' + motivos.map(function (m) {
+      return '<li class="' + esc(m.severidad) + '"><code>' + esc(m.codigo) + '</code>' + esc(m.mensaje) + '</li>';
+    }).join('') + '</ul>';
+  }
+
+  function pintarOrdenes() {
+    pintarContador();
+    var hay = E.ocs.length > 0;
+    $('sin-ocs').classList.toggle('oculto', hay);
+    $('ordenes').classList.toggle('oculto', !hay);
+    if (!hay) return;
+    if (E.sel >= E.ocs.length) E.sel = 0;
+    var total = E.ocs.reduce(function (s, oc) { return s + resumenLocal(oc).pendientes; }, 0);
+    $('estado-ordenes').innerHTML = '<b>' + E.ocs.length + '</b> OC en revisión · <b>' + total + '</b> líneas por revisar.';
+    $('lista-oc').innerHTML = E.ocs.map(function (oc, i) {
+      var r = resumenLocal(oc);
+      return '<button role="option" data-oc="' + i + '" aria-selected="' + (i === E.sel) + '">' +
+        '<span class="etq ' + r.semaforo + '">' + SEMAFORO[r.semaforo] + '</span> <span class="t">' + esc(alias(oc.cliente)) + ' · OC ' +
+        esc(oc.cabecera.oc || 'sin número') + '</span><br><small>' + esc(oc.archivo.nombre) + ' · ' + oc.lineas.length + ' líneas' +
+        (r.pendientes ? ' · ' + r.pendientes + ' por revisar' : '') + '</small></button>';
+    }).join('');
+    pintarDetalle();
+  }
+
+  function pintarDetalle() {
+    var oc = E.ocs[E.sel];
+    var cont = $('detalle-oc');
+    if (!oc) { cont.innerHTML = ''; return; }
+    var r = resumenLocal(oc);
+    var c = contratoUI(oc.cliente);
+    var destinos = (E.inicio.destinos || {})[oc.solicitante] || [];
+    var fechaValor = oc.fecha_preferente || oc.cabecera.fecha_entrega || '';
+    var porRevisar = oc.lineas.filter(function (ln) { return PENDIENTES.indexOf(ln.estado) >= 0; });
+    var lineas = E.filtro === 'revisar' ? porRevisar : oc.lineas;
+    if (E.filtro === 'revisar' && !porRevisar.length) lineas = oc.lineas;
+
+    var html = '<h2 style="margin-top:0">' + esc(alias(oc.cliente)) + ' · OC ' + esc(oc.cabecera.oc || 'sin número') +
+      ' <span class="etq ' + r.semaforo + '">' + SEMAFORO[r.semaforo] + '</span></h2>' +
+      '<p class="suave">' + esc(oc.archivo.nombre) + (oc.cabecera.fecha_oc ? ' · emitida ' + dma(oc.cabecera.fecha_oc) : '') +
+      ' · ' + oc.lineas.length + ' líneas · <b>' + r.csv + '</b> para SAP (' + miles(r.unidades) + ' u.) · <b>' + r.pendientes + '</b> por revisar</p>' +
+      blister(r.csv) + motivosHtml(oc.motivos);
+
+    // Datos de la OC que decide Facturación
+    html += '<h3>Datos del pedido</h3><div class="fila">' +
+      '<label class="campo">Nº de OC<input type="text" id="f-oc" value="' + esc(oc.cabecera.oc || '') + '" placeholder="Obligatorio"></label>' +
+      '<label class="campo">Fecha preferente de entrega<input type="date" id="f-fecha" value="' + esc(fechaValor) + '"></label>' +
+      (c.oai ? '<label class="campo">OAI<span><input type="checkbox" id="f-oai"' + (oc.oai ? ' checked' : '') + '> Marcar como OAI</span></label>' : '') +
+      '<button class="btn" id="f-guardar">Guardar datos</button></div>' +
+      '<div class="fila" style="margin-top:8px"><label class="campo">Destino SAP<select id="f-destino">' +
+      (oc.destino_id ? '' : '<option value="">— Elija el destino —</option>') +
+      destinos.map(function (d) { return '<option value="' + esc(d.id) + '"' + (d.id === oc.destino_id ? ' selected' : '') + '>' + esc(d.nombre + ' (' + d.id + ')') + '</option>'; }).join('') +
+      '</select></label><button class="btn" id="f-destino-ok">Usar este destino</button>' +
+      '<details><summary class="suave">Crear un destino nuevo</summary><div class="fila" style="margin-top:6px">' +
+      '<input type="text" id="nd-id" placeholder="Código SAP"><input type="text" id="nd-nombre" placeholder="Nombre o dirección">' +
+      '<button class="btn chico" id="nd-ok">Crear</button></div></details></div>';
+
+    // Líneas
+    html += '<h3>Líneas</h3><div class="fila separa"><div class="fila">' +
+      '<button class="btn chico" data-filtro="revisar"' + (E.filtro === 'revisar' ? ' style="border-color:var(--tinta)"' : '') + '>Por revisar (' + porRevisar.length + ')</button>' +
+      '<button class="btn chico" data-filtro="todas"' + (E.filtro === 'todas' ? ' style="border-color:var(--tinta)"' : '') + '>Todas (' + oc.lineas.length + ')</button></div>' +
+      (porRevisar.length && r.csv ? '<button class="btn chico" id="btn-no-cargar">Dejar fuera las ' + porRevisar.length + ' en revisión y cargar el resto</button>' : '') +
+      '</div><div id="panel-linea"></div>' +
+      '<div class="tabla-scroll" style="margin-top:8px"><table><thead><tr><th>N°</th><th>Estado</th><th>Código en la OC</th><th>Descripción</th>' +
+      '<th class="num">Cant.</th><th>Material SAP</th><th>Motivo</th></tr></thead><tbody>' +
+      lineas.map(function (ln) {
+        var m = ln.motivos.filter(function (x) { return x.severidad !== 'INFO'; })[0] || ln.motivos[0];
+        return '<tr class="clic' + (E.linea === ln.n ? ' sel' : '') + '" data-linea="' + ln.n + '"><td>' + ln.n + '</td>' +
+          '<td><span class="etq ' + ln.estado + '">' + esc(NOMBRES_ESTADO[ln.estado] || ln.estado) + '</span></td>' +
+          '<td class="mono">' + esc(ln.ean || ln.codigo_cliente || ln.product_id || ln.material_impreso || '—') + '</td>' +
+          '<td>' + esc(ln.descripcion) + '</td><td class="num">' + (ln.cantidad === null ? '<b>?</b>' : miles(ln.cantidad)) + '</td>' +
+          '<td class="mono">' + esc(ln.material || '—') + (ln.descriptor_maestro ? '<br><small>' + esc(ln.descriptor_maestro) + '</small>' : '') + '</td>' +
+          '<td><small>' + esc(m ? m.mensaje : '') + '</small></td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<p><button class="btn chico" id="btn-quitar-oc">Quitar esta OC de la revisión</button></p>';
+    cont.innerHTML = html;
+    if (E.linea !== null) pintarPanelLinea();
+  }
+
+  function pintarPanelLinea() {
+    var oc = E.ocs[E.sel];
+    var ln = oc && oc.lineas.filter(function (x) { return x.n === E.linea; })[0];
+    var panel = $('panel-linea');
+    if (!ln || !panel) return;
+    var llaves = [['EAN', ln.ean], ['Código del cliente', ln.codigo_cliente], ['Product ID', ln.product_id],
+      ['Material impreso', ln.material_impreso], ['Cantidad en la OC', ln.cantidad_texto], ['Precio', ln.precio]]
+      .filter(function (p) { return p[1] !== null && p[1] !== undefined && p[1] !== ''; });
+    var esUsuario = ln.estado === 'OK_MANUAL' || ln.estado === 'OMITIDA';
+    var html = '<div class="detalle-linea"><div class="fila separa"><h3 style="margin:0">Línea ' + ln.n + ' · ' +
+      '<span class="etq ' + ln.estado + '">' + esc(NOMBRES_ESTADO[ln.estado]) + '</span></h3>' +
+      '<button class="btn chico" id="pl-cerrar">Cerrar</button></div>' +
+      '<p style="margin:6px 0">' + esc(ln.descripcion) + '</p>' +
+      (ln.origen && ln.origen.texto ? '<div class="evidencia" title="Tal como viene en el documento">' +
+        (ln.origen.fila ? 'Fila ' + ln.origen.fila + ': ' : (ln.origen.pagina ? 'Pág. ' + ln.origen.pagina + ': ' : '')) + esc(ln.origen.texto) + '</div>' : '') +
+      '<dl class="kv">' + llaves.map(function (p) { return '<dt>' + esc(p[0]) + '</dt><dd class="mono">' + esc(p[1]) + '</dd>'; }).join('') + '</dl>' +
+      motivosHtml(ln.motivos);
+    if (ln.candidatos && ln.candidatos.length && !esUsuario) {
+      html += '<h3>Sugerencias</h3><div class="candidatos">' + ln.candidatos.map(function (cd) {
+        return '<button class="btn chico" data-cand="' + esc(cd.material) + '">Usar ' + esc(cd.material) + ' · ' + esc(cd.descripcion) +
+          ' <small>(' + esc(cd.via) + (cd.via === 'similitud' ? ' ' + Math.round(cd.score * 100) + '%' : '') + ')</small></button>';
+      }).join('') + '</div>';
+    }
+    html += '<h3>Corregir</h3><div class="fila">' +
+      '<label class="campo">Material SAP<input type="text" id="c-material" list="productos" value="' + esc(ln.material || '') + '" placeholder="Escriba código o nombre"></label>' +
+      '<label class="campo">Cantidad<input type="number" min="0" step="1" id="c-cantidad" value="' + (ln.cantidad === null ? '' : ln.cantidad) + '" style="width:110px"></label>' +
+      '<label class="suave"><input type="checkbox" id="c-recordar"> Recordar para las próximas OC de este cliente</label>' +
+      '<button class="btn principal" id="c-guardar">Guardar corrección</button></div>' +
+      '<div class="fila" style="margin-top:10px">' +
+      (ln.estado === 'REVISAR_CANTIDAD' && ln.material ? '<button class="btn" id="c-aceptar">Aceptar la cantidad tal como viene</button>' : '') +
+      (ln.estado !== 'OMITIDA' ? '<input type="text" id="c-motivo" placeholder="Motivo para omitir (obligatorio)" style="min-width:260px"><button class="btn" id="c-omitir">Omitir línea</button>' : '') +
+      (esUsuario ? '<button class="btn" id="c-deshacer">Deshacer mi decisión</button>' : '') + '</div></div>';
+    panel.innerHTML = html;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function decidir(accion, args) {
+    var i = E.sel;
+    ocupado(1, 'Guardando…');
+    try {
+      var r = await llamar('apiDecidir', E.ocs[i], accion, args || {});
+      E.ocs[i] = r.oc;
+      guardarLocal();
+      errorGlobal(null);
+      pintarOrdenes();
+      return r;
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  // ------------------------------------------------------------------ exportar
+  async function vistaPrevia() {
+    if (!E.ocs.length) { $('exportar').innerHTML = '<div class="aviso">No hay órdenes en revisión.</div>'; return; }
+    ocupado(1, 'Preparando vista previa…');
+    try {
+      var r = await llamar('apiVistaPrevia', E.ocs);
+      E.ocs = r.ocs.map(function (x) { return x.oc; });
+      guardarLocal();
+      var noListas = r.ocs.filter(function (x) { return !x.resumen.lista; });
+      var html = '';
+      if (!r.vistas.length) html += '<div class="aviso revisar">Todavía no hay OC listas para exportar.</div>';
+      r.vistas.forEach(function (v) {
+        var ocsCliente = r.ocs.filter(function (x) { return x.oc.cliente === v.cliente && x.resumen.lista; });
+        html += '<h2>' + esc(alias(v.cliente)) + ' · ' + esc(v.csv_nombre) + '</h2>' +
+          '<div class="aviso ' + (v.verificacion.ok ? 'ok' : 'error') + '">' + esc(v.verificacion.resumen) + '</div>' +
+          ocsCliente.map(function (x) {
+            return '<p><b>OC ' + esc(x.oc.cabecera.oc) + '</b> → ' + esc(x.resumen.destino || '') + ' · entrega ' +
+              esc(dma(x.oc.fecha_preferente || x.oc.cabecera.fecha_entrega)) + ' · ' + miles(x.resumen.unidades) + ' u.</p>' + blister(x.resumen.lineas_csv);
+          }).join('') +
+          '<details><summary>Ver el CSV exacto</summary><pre class="csv">' + esc(v.contenido.replace(/\r\n/g, '\n')) + '</pre></details>';
+      });
+      if (noListas.length) {
+        html += '<h2>Aún no se pueden exportar</h2><ul>' + noListas.map(function (x) {
+          return '<li><b>' + esc(alias(x.oc.cliente)) + ' · OC ' + esc(x.oc.cabecera.oc || 'sin número') + '</b>: ' + esc(x.resumen.mensaje) + '</li>';
+        }).join('') + '</ul>';
+      }
+      $('exportar').innerHTML = html;
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  async function confirmar() {
+    var listas = E.ocs.filter(function (oc) { var r = resumenLocal(oc); return !r.pendientes && !r.bloqueada && r.csv; });
+    if (!listas.length) { errorGlobal(new Error('No hay OC listas para exportar: revise primero las líneas pendientes.')); return; }
+    if (!window.confirm('Se generará el CSV de SAP de ' + listas.length + ' OC y quedarán registradas como cargadas. ¿Continuar?')) return;
+    ocupado(1, 'Generando CSV…');
+    try {
+      var r = await llamar('apiConfirmar', E.ocs);
+      var html = '';
+      r.guardados.forEach(function (g, i) {
+        html += '<div class="aviso ok"><b>' + esc(g.csv_nombre) + '</b> · ' + esc(g.verificacion) + '<br>' +
+          '<a href="' + esc(g.url_csv) + '" target="_blank" rel="noopener">Abrir en Drive</a> · ' +
+          '<button class="btn chico" data-descargar="' + i + '">Descargar CSV</button></div>';
+        E.ocs = E.ocs.filter(function (oc) { return !(oc.cliente === g.cliente && g.ocs.indexOf(oc.cabecera.oc) >= 0); });
+      });
+      var nc = Object.keys(r.no_confirmadas);
+      if (nc.length) html += '<h2>No se exportaron</h2><ul>' + nc.map(function (k) { return '<li><b>' + esc(k) + '</b>: ' + esc(r.no_confirmadas[k]) + '</li>'; }).join('') + '</ul>';
+      if (r.no_cargadas.length) {
+        html += '<div class="aviso revisar">' + r.no_cargadas.length + ' líneas quedaron fuera de SAP. ' +
+          '<button class="btn chico" id="btn-no-cargadas">Descargar planilla para informar al cliente</button></div>';
+      }
+      E.ultimo = r;
+      guardarLocal();
+      pintarContador();
+      $('exportar').innerHTML = html || '<div class="aviso">Nada que exportar.</div>';
+      refrescarBandeja();
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  function csvParaCliente(filas) {
+    if (!filas.length) return '';
+    var cab = Object.keys(filas[0]);
+    var celda = function (v) {
+      var s = String(v === null || v === undefined ? '' : v);
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    return [cab.map(celda).join(';')].concat(filas.map(function (f) { return cab.map(function (c) { return celda(f[c]); }).join(';'); })).join('\r\n');
+  }
+
+  // ------------------------------------------------------------------ historial
+  async function cargarHistorial() {
+    ocupado(1, 'Leyendo el historial…');
+    try {
+      var r = await llamar('apiHistorial');
+      var t = r.total;
+      var auto = t.lineas ? Math.round((t.auto / t.lineas) * 100) : 0;
+      $('cifras-historial').innerHTML = '<div class="cifra"><b>' + miles(t.ocs) + '</b>OC exportadas</div>' +
+        '<div class="cifra"><b>' + miles(t.lineas) + '</b>líneas</div><div class="cifra verde"><b>' + auto + ' %</b>resueltas solas</div>' +
+        '<div class="cifra ocre"><b>' + miles(t.manual) + '</b>corregidas</div><div class="cifra"><b>' + miles(t.omitidas) + '</b>omitidas</div>';
+      $('historial').innerHTML = r.filas.map(function (f) {
+        return '<tr><td>' + esc(fechaHora(f.fecha)) + '</td><td>' + esc(alias(f.cliente)) + '</td><td class="mono">' + esc(f.oc) +
+          (f.anulada ? ' <span class="etq OMITIDA">anulada</span>' : '') + '</td><td class="num">' + esc(f.n_lineas) + '</td><td class="num">' + esc(f.n_auto) +
+          '</td><td class="num">' + esc(f.n_manual) + '</td><td class="num">' + esc(f.n_omitidas) + '</td><td><small>' + esc(f.usuario) + '</small></td><td>' +
+          (f.csv ? '<a href="' + esc(f.csv) + '" target="_blank" rel="noopener">CSV</a>' : '—') + '</td><td>' +
+          (f.vigente && f.csv ? '<button class="btn chico" data-anular="' + esc(f.cliente) + '|' + esc(f.oc) + '">Anular</button>' : '') + '</td></tr>';
+      }).join('') || '<tr><td colspan="10" class="suave">Aún no hay exportaciones.</td></tr>';
+      $('cargas').innerHTML = r.cargas.map(function (f) {
+        return '<tr><td>' + esc(fechaHora(f.fecha)) + '</td><td>' + esc(f.cliente) + '</td><td>' + esc(f.archivo) + '</td><td>' + esc(f.via) +
+          '</td><td>' + esc(f.resultado) + '</td><td class="mono">' + esc(f.ocs) + '</td><td><small>' + esc(f.detalle) + '</small></td></tr>';
+      }).join('') || '<tr><td colspan="7" class="suave">Sin cargas registradas.</td></tr>';
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  // ------------------------------------------------------------------ plantillas
+  var CAMPOS_PL = [['oc', 'Nº de OC'], ['fecha_oc', 'Fecha de la OC'], ['fecha_entrega', 'Fecha de entrega'], ['codigo_local', 'Código de local'],
+    ['ean', 'EAN'], ['codigo_cliente', 'Código del cliente'], ['product_id', 'Product ID'], ['material_impreso', 'Material ISDIN'],
+    ['descripcion', 'Descripción'], ['cantidad', 'Cantidad'], ['precio', 'Precio']];
+
+  function prepararPlantillas() {
+    if (!E.inicio || !E.inicio.configurado) return;
+    $('pl-archivo').innerHTML = (E.bandeja || []).filter(function (it) { return it.admitido; }).map(function (it, i) {
+      return '<option value="' + i + '">' + esc(it.nombre) + '</option>';
+    }).join('') || '<option value="">(suba un archivo de ejemplo en «Cargar OC»)</option>';
+    $('pl-solicitante').innerHTML = (E.inicio.origenes || []).map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.nombre + ' (' + o.id + ')') + '</option>'; }).join('');
+    $('pl-lista').innerHTML = '<option value="">(no usa códigos propios)</option>' + (E.inicio.listas || []).map(function (l) { return '<option>' + esc(l) + '</option>'; }).join('');
+    $('pl-base').innerHTML = '<option value="">—</option>' + Object.keys(E.inicio.contratos || {}).sort().map(function (k) { return '<option>' + esc(k) + '</option>'; }).join('');
+    pintarDestinosPl();
+    pintarCamposPl();
+  }
+
+  function pintarDestinosPl() {
+    var ds = (E.inicio.destinos || {})[$('pl-solicitante').value] || [];
+    $('pl-destino').innerHTML = ds.map(function (d) { return '<option value="' + esc(d.id) + '">' + esc(d.nombre + ' (' + d.id + ')') + '</option>'; }).join('');
+  }
+
+  function pintarCamposPl() {
+    var cab = E.cabeceraPl || [];
+    var opciones = '<option value="">—</option>' + cab.filter(function (c) { return c; }).map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('');
+    $('pl-campos').innerHTML = CAMPOS_PL.map(function (p) {
+      return '<label class="campo">' + esc(p[1]) + '<select data-campo="' + p[0] + '">' + opciones + '</select></label>';
+    }).join('');
+  }
+
+  function itemPl() {
+    var admitidos = (E.bandeja || []).filter(function (it) { return it.admitido; });
+    return admitidos[Number($('pl-archivo').value)] || null;
+  }
+
+  async function leerEstructuraPl() {
+    var it = itemPl();
+    if (!it) return;
+    ocupado(1, 'Leyendo el ejemplo…');
+    try {
+      var r = await llamar('apiEstructura', it.id, await lineasParaArchivo(it));
+      E.estructura = r;
+      var html = '<p class="suave">' + esc(r.nombre) + ' · formato ' + esc(r.formato) + (r.ocr ? ' (OCR)' : '') + '</p>';
+      if (r.filas) {
+        html += '<div class="tabla-scroll" style="max-height:360px"><table><tbody>' + r.filas.map(function (f, i) {
+          return '<tr class="clic" data-cab="' + i + '"><td class="suave">' + esc(r.numeros_fila[i]) + '</td>' + f.map(function (v) { return '<td>' + esc(v) + '</td>'; }).join('') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+      } else {
+        html += '<pre class="csv">' + esc((r.lineas || []).join('\n')) + '</pre>';
+      }
+      $('pl-estructura').innerHTML = html;
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  function armarPlantilla() {
+    var cliente = $('pl-cliente').value.trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_');
+    var r = E.estructura || {};
+    var ext = itemPl() ? itemPl().ext : 'xlsx';
+    var campos = {};
+    document.querySelectorAll('#pl-campos select').forEach(function (s) { if (s.value) campos[s.dataset.campo] = s.value; });
+    var llaves = ['ean', 'codigo_cliente', 'product_id', 'material_impreso'].filter(function (k) { return campos[k]; });
+    var pedir = [];
+    if ($('pl-pedir-oc').checked) pedir.push('oc');
+    if ($('pl-pedir-fecha').checked) pedir.push('fecha_entrega');
+    var lector = r.formato === 'html' ? 'html_xls' : (r.formato === 'pdf' || r.formato === 'imagen') ? 'pdf_texto' : 'tabla_excel';
+    var contiene = [];
+    Object.keys(campos).forEach(function (k) { if (contiene.length < 3 && contiene.indexOf(campos[k]) < 0) contiene.push(campos[k]); });
+    var c = {
+      cliente: cliente, alias: $('pl-alias').value.trim() || cliente, version: 1, solicitante: $('pl-solicitante').value,
+      lista_maestro: $('pl-lista').value || null, csv_prefijo: cliente + '_Pedidos_',
+      huella: { ext: [ext], contiene: contiene }, lector: lector, campos: campos, llaves: llaves.length ? llaves : ['ean'],
+      pedir_al_usuario: pedir, numero_formato: $('pl-numero').value,
+      destino: { modo: 'UNICO', id_destino: $('pl-destino').value },
+    };
+    if (lector === 'pdf_texto') { delete c.campos; c.cabecera = { oc: 'N[°º]\\s*(\\d+)' }; c.fila_regex = '^(?<codigo_cliente>\\d+)\\s+(?<descripcion>.+?)\\s+(?<cantidad>\\d+)$'; }
+    $('pl-json').value = JSON.stringify(c, null, 2);
+  }
+
+  function plantillaActual() {
+    try { return JSON.parse($('pl-json').value); } catch (e) { throw new Error('La plantilla no es un JSON válido: ' + e.message); }
+  }
+
+  async function probarPlantilla(guardar) {
+    var it = itemPl();
+    if (!it) { errorGlobal(new Error('Elija un archivo de ejemplo.')); return; }
+    ocupado(1, guardar ? 'Guardando plantilla…' : 'Probando…');
+    try {
+      var c = plantillaActual();
+      var lineas = await lineasParaArchivo(it);
+      if (guardar) {
+        var g = await llamar('apiGuardarContrato', c, it.id, lineas);
+        $('pl-resultado').innerHTML = '<div class="aviso ok">Plantilla de <b>' + esc(g.cliente) + '</b> guardada y activa (leyó ' + g.ocs + ' OC del ejemplo).</div>';
+        E.inicio = await llamar('apiInicio');
+        prepararPlantillas();
+        return;
+      }
+      var r = await llamar('apiProbarContrato', c, it.id, lineas);
+      $('pl-resultado').innerHTML = r.ocs.map(function (x) {
+        var s = x.resumen;
+        return '<div class="aviso ' + (s.pendientes ? 'revisar' : 'ok') + '">OC <b>' + esc(s.oc || 'sin número') + '</b>: ' + s.lineas_total + ' líneas, ' +
+          s.lineas_csv + ' resueltas, ' + s.pendientes + ' por revisar.</div>';
+      }).join('') + (r.otro_cliente ? '<div class="aviso error">Ojo: este archivo ya lo reconoce la plantilla de ' + esc(r.otro_cliente) + '.</div>' : '') +
+        (r.se_reconoce_solo ? '<div class="aviso ok">El archivo se reconoce solo con esta plantilla.</div>' :
+          '<div class="aviso revisar">El archivo todavía no se reconoce solo: revise «huella.contiene» (textos que siempre trae el formato).</div>');
+    } catch (e) {
+      errorGlobal(e);
+    } finally {
+      ocupado(-1);
+    }
+  }
+
+  // ------------------------------------------------------------------ eventos
+  document.querySelectorAll('nav.lateral button').forEach(function (b) { b.onclick = function () { ir(b.dataset.vista); }; });
+  $('archivos').onchange = function () { subirArchivos(Array.prototype.slice.call(this.files)); this.value = ''; };
+  var zona = $('zona');
+  ['dragenter', 'dragover'].forEach(function (t) { zona.addEventListener(t, function (e) { e.preventDefault(); zona.classList.add('encima'); }); });
+  ['dragleave', 'drop'].forEach(function (t) { zona.addEventListener(t, function (e) { e.preventDefault(); zona.classList.remove('encima'); }); });
+  zona.addEventListener('drop', function (e) { subirArchivos(Array.prototype.slice.call(e.dataTransfer.files)); });
+  $('btn-refrescar').onclick = refrescarBandeja;
+  $('btn-texto').onclick = async function () {
+    var fila = filaProgreso($('texto-titulo').value || 'Texto pegado');
+    try {
+      var item = await llamar('apiSubirTexto', $('texto-pegado').value, $('texto-titulo').value);
+      $('texto-pegado').value = '';
+      await analizar(item, null, fila);
+      refrescarBandeja();
+    } catch (e) { fila.mal(e.message); }
+  };
+  $('sel-todas').onchange = function () { var v = this.checked; document.querySelectorAll('#bandeja input[type=checkbox]:not(:disabled)').forEach(function (c) { c.checked = v; }); };
+  $('btn-analizar-sel').onclick = async function () {
+    var sel = Array.prototype.slice.call(document.querySelectorAll('#bandeja input[type=checkbox]:checked')).map(function (c) { return E.bandeja[Number(c.dataset.i)]; });
+    if (!sel.length) { errorGlobal(new Error('Seleccione al menos un archivo de la bandeja.')); return; }
+    for (var i = 0; i < sel.length; i++) await analizar(sel[i]);
+  };
+  $('bandeja').onclick = async function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.leer !== undefined) analizar(E.bandeja[Number(b.dataset.leer)]);
+    if (b.dataset.quitar !== undefined) {
+      var it = E.bandeja[Number(b.dataset.quitar)];
+      if (!window.confirm('¿Enviar «' + it.nombre + '» a la papelera de Drive? (se puede recuperar desde la papelera)')) return;
+      try { await llamar('apiQuitarDeBandeja', it.id); refrescarBandeja(); } catch (err) { errorGlobal(err); }
+    }
+  };
+  $('btn-gmail').onclick = async function () {
+    ocupado(1, 'Leyendo Gmail…');
+    try {
+      var r = await llamar('apiLeerGmail');
+      var li = document.createElement('li');
+      li.textContent = 'Gmail: ' + r.archivos + ' archivo(s) de ' + r.correos + ' correo(s) quedaron en la bandeja.' + (r.omitidos.length ? ' No se guardaron: ' + r.omitidos.join(', ') : '');
+      $('progreso').prepend(li);
+      refrescarBandeja();
+    } catch (e) { errorGlobal(e); } finally { ocupado(-1); }
+  };
+  $('gmail-auto').onchange = async function () {
+    try { await llamar('apiGmailAutomatico', this.checked); } catch (e) { errorGlobal(e); this.checked = !this.checked; }
+  };
+
+  $('lista-oc').onclick = function (e) {
+    var b = e.target.closest('button[data-oc]');
+    if (!b) return;
+    E.sel = Number(b.dataset.oc); E.linea = null; pintarOrdenes();
+  };
+  $('btn-vaciar').onclick = function () {
+    if (!window.confirm('¿Quitar todas las OC de la revisión? Los archivos siguen en la bandeja y se pueden volver a leer.')) return;
+    E.ocs = []; E.sel = 0; E.linea = null; guardarLocal(); pintarOrdenes();
+  };
+  $('detalle-oc').onclick = function (e) {
+    var t = e.target;
+    var oc = E.ocs[E.sel];
+    var fila = t.closest('tr[data-linea]');
+    if (fila) { E.linea = Number(fila.dataset.linea); pintarDetalle(); return; }
+    var b = t.closest('button');
+    if (!b) return;
+    if (b.dataset.filtro) { E.filtro = b.dataset.filtro; pintarDetalle(); return; }
+    if (b.dataset.cand) { decidir('elegir', { n: E.linea, material: b.dataset.cand, recordar: $('c-recordar') && $('c-recordar').checked }); return; }
+    switch (b.id) {
+      case 'pl-cerrar': E.linea = null; pintarDetalle(); break;
+      case 'f-guardar': {
+        var c = contratoUI(oc.cliente);
+        decidir('cabecera', { oc: $('f-oc').value.trim() || (oc.cabecera.oc ? oc.cabecera.oc : undefined), fecha: $('f-fecha').value || null,
+          oai: c.oai ? $('f-oai').checked : undefined });
+        break;
+      }
+      case 'f-destino-ok': if ($('f-destino').value) decidir('destino', { id: $('f-destino').value }); break;
+      case 'nd-ok':
+        (async function () {
+          ocupado(1, 'Creando destino…');
+          try {
+            var d = await llamar('apiAgregarDestino', oc.cliente, $('nd-id').value, $('nd-nombre').value);
+            (E.inicio.destinos[d.solicitante] = E.inicio.destinos[d.solicitante] || []).push({ id: d.id, nombre: d.nombre });
+            await decidir('destino', { id: d.id });
+          } catch (err) { errorGlobal(err); } finally { ocupado(-1); }
+        })();
+        break;
+      case 'btn-no-cargar':
+        if (window.confirm('Las líneas en revisión no irán a SAP (quedan registradas con su motivo para informar al cliente). ¿Continuar?')) decidir('no_cargar');
+        break;
+      case 'btn-quitar-oc':
+        E.ocs.splice(E.sel, 1); E.sel = 0; E.linea = null; guardarLocal(); pintarOrdenes(); break;
+      case 'c-guardar': {
+        var cant = $('c-cantidad').value;
+        decidir('corregir', { n: E.linea, material: $('c-material').value.trim(), cantidad: cant === '' ? null : Number(cant), recordar: $('c-recordar').checked });
+        break;
+      }
+      case 'c-aceptar': decidir('aceptar', { n: E.linea }); break;
+      case 'c-omitir': decidir('omitir', { n: E.linea, motivo: $('c-motivo').value }); break;
+      case 'c-deshacer': decidir('deshacer', { n: E.linea }); break;
+    }
+  };
+
+  $('btn-vista').onclick = vistaPrevia;
+  $('btn-confirmar').onclick = confirmar;
+  $('exportar').onclick = function (e) {
+    var b = e.target.closest('button');
+    if (!b || !E.ultimo) return;
+    if (b.dataset.descargar !== undefined) {
+      var g = E.ultimo.guardados[Number(b.dataset.descargar)];
+      descargar(g.csv_nombre, g.contenido, 'text/csv', false);     // byte a byte: sin BOM, CRLF
+    }
+    if (b.id === 'btn-no-cargadas') descargar('Lineas_no_cargadas.csv', csvParaCliente(E.ultimo.no_cargadas), 'text/csv;charset=utf-8', true);
+  };
+  $('historial').onclick = async function (e) {
+    var b = e.target.closest('button[data-anular]');
+    if (!b) return;
+    var p = b.dataset.anular.split('|');
+    var motivo = window.prompt('¿Por qué se anula la exportación de la OC ' + p[1] + '? (queda en el registro; la OC podrá volver a cargarse)');
+    if (!motivo) return;
+    try { await llamar('apiAnular', p[0], p[1], motivo); cargarHistorial(); } catch (err) { errorGlobal(err); }
+  };
+
+  $('pl-leer').onclick = leerEstructuraPl;
+  $('pl-solicitante').onchange = pintarDestinosPl;
+  $('pl-estructura').onclick = function (e) {
+    var tr = e.target.closest('tr[data-cab]');
+    if (!tr || !E.estructura) return;
+    E.cabeceraPl = E.estructura.filas[Number(tr.dataset.cab)];
+    document.querySelectorAll('#pl-estructura tr').forEach(function (x) { x.classList.toggle('sel', x === tr); });
+    pintarCamposPl();
+  };
+  $('pl-armar').onclick = armarPlantilla;
+  $('pl-probar').onclick = function () { probarPlantilla(false); };
+  $('pl-guardar').onclick = function () {
+    if (window.confirm('¿Guardar y activar esta plantilla? Se probará antes con el archivo de ejemplo.')) probarPlantilla(true);
+  };
+  $('pl-base').onchange = function () {
+    var c = (E.inicio.contratos || {})[this.value];
+    if (c) $('pl-json').value = JSON.stringify(c, null, 2);
+  };
+
+  iniciar();
+})();
+</script>

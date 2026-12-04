@@ -1,0 +1,42 @@
+# Formato: Ahumada NUEVO — PDF con texto nativo (correo impreso). Una línea de PDF por producto:
+#   "98434 690031247 FP BODY LOTION SPRAY SPF50 250 ML 2.592 19.739 33 0 0 0 0 0"
+#   "98433 FP BODY LOTION SPRAY PED SPF50 250 ML 1.116 19.739 33 0 0 0 0 0"   (sin código proveedor)
+# Los PDF históricos de Ahumada son IMAGEN → el pipeline usa OCR (pdf_imagen) con este mismo contrato.
+cliente: AHUMADA
+alias: Ahumada
+version: 1
+solicitante: "11021596"        # Destinatarios: AHUMADA — supuesto Q3
+lista_maestro: AHUM
+csv_prefijo: AHUMADA_Pedidos_
+
+huella:
+  ext: [pdf]
+  contiene: ["Farmacias Ahumada", "TOTAL ITEM", "TOTAL CANTIDAD"]
+
+lector: pdf_texto
+
+cabecera:
+  oc: "\\bNro\\.\\s*(\\d+)"
+  fecha_oc: "\\bFecha:\\s*(\\d{2}/\\d{2}/\\d{4})"
+  fecha_entrega: "Fecha de\\s*:\\s*(\\d{2}/\\d{2}/\\d{4})"   # "Fecha de" y ":02/11/2026" en líneas distintas
+
+# código interno (4-6 díg.) · material ISDIN opcional (9 o 12 díg.) · descripción · cantidad · precio · % desc.
+fila_regex: "^(?P<codigo_cliente>\\d{4,6})\\s+(?:(?P<material_impreso>\\d{9}(?:\\d{3})?)\\s+)?(?P<descripcion>.+?)\\s+(?P<cantidad>\\d{1,3}(?:\\.\\d{3})+|\\d+)\\s+(?P<precio>\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:\\s+\\d+(?:[.,]\\d+)?)*\\s*$"
+
+totales:
+  items: "TOTAL ITEM.*\\n\\s*(\\d+)\\s"
+  unidades: "TOTAL ITEM.*\\n\\s*\\d+\\s+(\\d{1,3}(?:\\.\\d{3})+|\\d+)"
+  neto: "TOTAL ITEM.*\\n\\s*\\d+\\s+\\S+\\s+(\\d{1,3}(?:\\.\\d{3})+|\\d+)"
+
+llaves: [codigo_cliente, material_impreso]
+
+destino:
+  modo: UNICO
+  id_destino: "31124637"
+
+reglas:
+  oai: true    # OAI disponible solo para Cruz Verde, Salcobrand y Ahumada (Q&A ISDIN 04/11); la marca Facturación
+
+notas: >
+  OC 82266665: 2 líneas (98434, 98433) que NO están en el maestro → caso negativo (SIN_CRUCE, nunca
+  inventar). Totales impresos: 2 ítems / 3.708 unidades.

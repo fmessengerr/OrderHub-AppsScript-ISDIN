@@ -1,0 +1,40 @@
+# Formato: Cruz Verde (SOCOFAR) — PDF con texto nativo. Regresión histórica del Order Hub original.
+# Línea de producto: "<cant> <código 6 díg.> <descripción>", con basura de otras columnas delante
+# ("Vicuña VICUNA 108 015420 UREADIN…", "Físico 3350 168 015463 …"). Con 1 sola línea (OC 15814410)
+# la descripción queda en OTRA línea del PDF: la descripción es opcional en el regex.
+cliente: CRUZ_VERDE
+alias: Cruz Verde
+version: 1
+solicitante: "11076988"        # Destinatarios: CRUZ VERDE (SOCOFAR) — igual que el CSV histórico
+lista_maestro: CV
+csv_prefijo: SOCOFAR_Pedidos_
+
+huella:
+  ext: [pdf]
+  contiene: ["SOCOFAR", "Nro. OC", "Unids."]
+
+lector: pdf_texto
+
+cabecera:
+  oc: "Nro\\.\\s*OC\\s*:\\s*(\\d+)"
+  fecha_oc: "Fecha de la OC\\s*:\\s*(\\d{2}/\\d{2}/\\d{2,4})"
+
+fila_regex: "(?:^|\\s)(?P<cantidad>\\d{1,3}(?:\\.\\d{3})+|\\d+)\\s+(?P<codigo_cliente>\\d{6})\\b(?:\\s+(?P<descripcion>\\S.*))?$"
+
+totales:
+  unidades: "(\\d{1,3}(?:\\.\\d{3})+|\\d+)\\s*\\n\\s*Se requiere"
+
+llaves: [codigo_cliente]
+pedir_al_usuario: [fecha_entrega]     # el PDF no trae fecha de entrega: la elige el usuario (fecha preferente)
+
+destino:
+  modo: UNICO
+  id_destino: "31125189"
+
+
+reglas:
+  oai: true    # OAI disponible solo para Cruz Verde, Salcobrand y Ahumada (Q&A ISDIN 04/11); la marca Facturación
+
+notas: >
+  OC 15814413: 34 líneas (12 en cantidad 0) → 3 pedidos, igual que el CSV histórico. Las líneas en 0 van a
+  SAP con 0 y una advertencia: criterio confirmado por ISDIN (Q1), ahora es el comportamiento por defecto.

@@ -1,0 +1,31 @@
+# Formato: GlobalPharma (distribuidor) — XLSX tabular, 9 columnas.
+cliente: GLOBALPHARMA
+alias: GlobalPharma
+version: 1
+solicitante: "11058157"        # Destinatarios: GLOBALPHARMA — supuesto Q3
+lista_maestro: null            # lista DISTR vacía en el maestro → se cruza por EAN y material
+csv_prefijo: GLOBALPHARMA_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["# O.C.", "Cód. Int.", "Ean13"]
+
+lector: tabla_excel
+
+campos:
+  oc: "# O.C."
+  fecha_oc: "Fecha OC"
+  material_impreso: "Cód. Int."
+  ean: "Ean13"
+  descripcion: "Descripción"
+  cantidad: "Cantidad"
+  precio: "Precio"
+
+llaves: [ean, material_impreso]
+pedir_al_usuario: [fecha_entrega]   # el archivo no trae fecha de entrega
+
+destino:
+  modo: UNICO
+  id_destino: "11058157"
+
+notas: "OC 23142, 63 líneas. Hay 1 conflicto EAN vs Cód. Int. (lo marca el resolvedor)."

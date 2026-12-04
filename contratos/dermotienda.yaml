@@ -1,0 +1,33 @@
+# Formato: DermoTienda — XLSX tipo "documento": logo y cabecera arriba, tabla de productos desde la fila 10.
+cliente: DERMOTIENDA
+alias: DermoTienda
+version: 1
+solicitante: "11084250"        # Destinatarios: DERMOTIENDA — supuesto Q3
+lista_maestro: null
+csv_prefijo: DERMOTIENDA_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["Orden de Compra N", "DERMOTIENDA", "Total Sell In"]
+
+lector: documento_excel
+hoja: "OC"                     # la hoja se llama "OC " (con espacio): el lector compara sin espacios
+
+cabecera:
+  oc: "Orden de Compra N\\S*\\s*(\\S+)"
+  fecha_oc: "etiqueta:Fecha:"
+
+campos:
+  ean: "EAN"                   # viene como float (8429420303935.0) → texto exacto
+  descripcion: "Descripción"
+  cantidad: "Cant"
+  precio: "C.U. (CLP)"
+
+llaves: [ean]
+pedir_al_usuario: [fecha_entrega]
+
+destino:
+  modo: UNICO
+  id_destino: "31125350"
+
+notas: "OC OCDT-2026-00192 (alfanumérica), 79 líneas."

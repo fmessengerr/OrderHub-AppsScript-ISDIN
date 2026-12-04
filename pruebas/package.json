@@ -1,0 +1,14 @@
+{
+  "name": "orderhub-apps-script-pruebas",
+  "private": true,
+  "description": "Pruebas en Node del motor de Order Hub para Apps Script (sin cuenta de Google).",
+  "scripts": {
+    "contratos": "node ../herramientas/contratos_a_js.js",
+    "golden": "node golden.js"
+  },
+  "dependencies": {
+    "js-yaml": "4.1.0",
+    "pdfjs-dist": "3.11.174",
+    "xlsx": "0.18.5"
+  }
+}

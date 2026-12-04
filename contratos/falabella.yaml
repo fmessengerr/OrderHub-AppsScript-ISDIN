@@ -1,0 +1,39 @@
+# Contrato de ejemplo COMPLETO (plantilla para el resto de clientes).
+# Formato: Falabella — XLSX tabular, 1 hoja, 48 columnas, 1 fila por línea de producto.
+cliente: FALABELLA
+alias: Falabella
+version: 1
+solicitante: "11040884"        # Destinatarios: FALABELLA (Id_origen) — supuesto Q3, confirmar con ISDIN
+lista_maestro: FB              # Product_Codigos.Cliente = "FB" (COD FB = columna SKU de Falabella)
+csv_prefijo: FALABELLA_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["Número OC", "UPC", "Unidades compradas", "FAL-CL"]
+
+lector: tabla_excel
+
+campos:
+  oc: "Número OC"
+  fecha_oc: "Fecha de emisión"
+  fecha_entrega: "Fecha inicio recepción"
+  ean: "UPC"
+  codigo_cliente: "SKU"
+  material_impreso: "Modelo"     # material ISDIN impreso por el cliente: suele estar DESACTUALIZADO (4/12 cruzan)
+  descripcion: "Descripción"
+  cantidad: "Unidades compradas"
+  precio: "Costo"                # anonimizado en el paquete (1000, 2000…)
+
+normalizar:
+  material_impreso: ["quitar:@", "regex:-\\d+$", "regex:F\\d$"]
+
+fecha_formato: "%d-%m-%Y"
+llaves: [ean, codigo_cliente, material_impreso]
+
+destino:
+  modo: UNICO
+  id_destino: "31125455"         # Destinatarios: FALABELLA → Av Lo Espejo 3200
+
+notas: >
+  Verificado en análisis: 12/12 líneas cruzan por EAN y por COD FB. OC 40990863, Σ unidades 4584.
+  El archivo no trae destino: se usa el único destino de Falabella en el maestro.

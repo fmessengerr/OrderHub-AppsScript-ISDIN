@@ -1,0 +1,208 @@
+# Golden set — dueño: R3. Es a la vez la ESPECIFICACIÓN y la PRUEBA de exactitud.
+# Rutas "paquete:" → ORDERHUB_PAQUETE (datos no versionados). Rutas sin prefijo → golden/.
+# Cómo crear un esperado nuevo: implementación INDEPENDIENTE (script aparte, sin usar orderhub/) +
+# revisión a 4 ojos con R2. Documentar en `notas` cada supuesto (SOLICITANTE, destino, fecha).
+
+# ---------------- Formatos nuevos ----------------
+- id: falabella_40990863
+  cliente: FALABELLA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Falabella.xlsx"]
+  esperado: esperados/falabella_40990863.csv
+  lineas_revisar_esperadas: 0
+  notas: "12 líneas, 1 pedido. Fecha = Fecha inicio recepción. Supuestos Q3 (solicitante/destino del maestro)."
+
+- id: paris_550975
+  cliente: PARIS
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Paris.xlsx"]
+  esperado: esperados/paris_550975.csv
+  fecha_preferente: 2026-10-22
+  lineas_revisar_esperadas: 11
+  motivos: [R04]                       # las 11 sin cruce explican qué se buscó
+  notas: "60 líneas: 49 al CSV (4 pedidos, 4.000 u.), 11 sin cruce (21, 22, 32, 53-60). Sin fecha de entrega explícita (ISDIN Q4: ni Fecha Vigencia ni Fecha Vto.): el caso simula que el usuario ingresa 22/10/2026."
+
+- id: ripley_2325262
+  cliente: RIPLEY
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Ripley.xlsx"]
+  esperado: esperados/ripley_2325262.csv
+  lineas_revisar_esperadas: 2
+  notas: "12 líneas: 10 al CSV (768 u.), 2 sin cruce (11, 12). Cod Art Proveedor = PRODUCT ID. Fecha = Fecha Entrega."
+
+- id: globalpharma_23142
+  cliente: GLOBALPHARMA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo GlobalPharma.xlsx"]
+  esperado: esperados/globalpharma_23142.csv
+  fecha_preferente: 2026-09-10
+  lineas_revisar_esperadas: 9
+  motivos: [R01]                       # material de la OC distinto al del maestro: advertencia (ISDIN Q7)
+  notas: "63 líneas: 54 al CSV, 9 sin cruce. Línea 16: el EAN indica 690028286 y la OC informa 690030725 (otro producto del maestro): va el del maestro con advertencia R01, criterio confirmado por ISDIN (Q7). Sin fecha de entrega: el contrato la pide al usuario; el caso simula que ingresa la Fecha OC (S6, Q4)."
+
+- id: preunic_8774871_8774872
+  cliente: PREUNIC
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Preunic.xlsx"]
+  esperado: esperados/preunic_8774871_8774872.csv
+  lineas_revisar_esperadas: 2
+  notas: "2 OC en un archivo (S7). 8774871: 20 líneas → 19 al CSV (pedidos 1-2), línea 6 sin cruce. 8774872: 9 líneas → 8 al CSV (pedido 3), línea 27 sin cruce. Fecha = fecha_esperada_recepcion_oc."
+
+- id: dermotienda_OCDT-2026-00192
+  cliente: DERMOTIENDA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Dermotienda.xlsx"]
+  esperado: esperados/dermotienda_OCDT-2026-00192.csv
+  fecha_preferente: 2026-09-14
+  lineas_revisar_esperadas: 8
+  notas: "OC tipo documento (nº y fecha sobre la tabla; nº alfanumérico). 79 líneas → 71 al CSV (6 pedidos, 3.033 u.), 8 sin cruce. Solo trae la fecha de la OC: el caso simula que el usuario la ingresa (S6, Q4)."
+
+- id: ahumada_nuevo_82266665_sin_cruce
+  cliente: AHUMADA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Ahumada.pdf"]
+  esperado: null                       # caso negativo: los 2 códigos (98434, 98433) NO están en el maestro
+  lineas_revisar_esperadas: 2
+  motivos: [R04]
+  notas: "Debe quedar 2/2 SIN_CRUCE, sin inventar material. Cantidades 2592 y 1116; totales 2 ítems / 3708 u."
+
+# Esperados generados con herramientas/golden_independiente.py; supuestos en golden/SUPUESTOS.md.
+
+# ---------------- Casos negativos: lo que NUNCA debe llegar a SAP ----------------
+- id: negativo_paris_550975_reprocesada
+  cliente: PARIS
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Paris.xlsx"]
+  esperado: null
+  ya_registradas: ["550975"]           # simula que la OC ya se cargó en SAP antes
+  bloqueada: true
+  motivos: [V02]
+  lineas_revisar_esperadas: 11
+  notas: "Reprocesar una OC ya registrada (doble clic, reenvío del cliente) debe bloquearse, no duplicar el pedido."
+
+- id: negativo_mediven_sin_numero_oc
+  cliente: MEDIVEN
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Mediven.xlsx"]
+  esperado: null
+  bloqueada: true
+  motivos: [V01, R04]
+  lineas_revisar_esperadas: 10
+  notas: "El archivo no trae nº de OC: queda bloqueada hasta que el usuario lo ingrese. 17/27 líneas cruzan solo por material."
+
+- id: negativo_mercadolibre_sin_numero_oc
+  cliente: MERCADOLIBRE
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Mercadolibre.xlsx"]
+  esperado: null
+  bloqueada: true
+  motivos: [V01, R04, V15]
+  lineas_revisar_esperadas: 4
+  notas: "Confirmación de envío (inbound) sin nº de OC (Q5): bloqueada hasta que el usuario lo ingrese; además avisa V15 (no parece una OC). 54/58 líneas cruzan."
+
+- id: negativo_dbs_64193_packing_list
+  cliente: DBS
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo DBS.xlsx"]
+  esperado: null
+  bloqueada: false
+  motivos: [V15]
+  lineas_revisar_esperadas: 2
+  notas: "Parece un packing list (bultos, lote, vencimiento): V15 avisa que se confirme con el cliente antes de cargarlo, sin bloquear (Q5 sin respuesta de ISDIN). 7/9 líneas cruzan."
+
+# TODO R3 (SHOULD): negativo_dbs_64193 — parece packing list, no OC → requiere V15.
+
+# ---------------- Regresión histórica (Order Hub original) ----------------
+# Requieren contrato cruz_verde.yaml (R2). Fecha preferente = la que eligió el usuario en el wizard.
+- id: historico_cv_15814413_34_lineas_3_pedidos
+  cliente: CRUZ_VERDE
+  entradas: ["paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/ejemplos con 12 lineas tope/Cruz verde/Cruz_Verde_OC_15814413.pdf"]
+  esperado: "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/ejemplos con 12 lineas tope/Cruz verde/SOCOFAR_Pedidos_15814413.csv"
+  fecha_preferente: 2026-10-27
+  notas: "12 líneas con cantidad 0 que el histórico SÍ envió a SAP (Q1). Para reproducirlo, el contrato CV no debe excluir ceros."
+
+- id: historico_cv_15814409_15809647
+  cliente: CRUZ_VERDE
+  entradas:
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/Cruz_Verde_OC_15814409.pdf"
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/Cruz_Verde_OC_15809647.pdf"
+  esperado: "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/SOCOFAR_Pedidos_15814409_15809647.csv"
+  fecha_preferente: 2026-10-23
+
+- id: historico_cv_15814410_15814411
+  cliente: CRUZ_VERDE
+  entradas:
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/Cruz_Verde_OC_15814410.pdf"
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/Cruz_Verde_OC_15814411.pdf"
+  esperado: "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/SOCOFAR_Pedidos_15814410_15814411.csv"
+  fecha_preferente: 2026-10-21
+  notas: "Layout distinto: con 1 sola línea la descripción queda en otra línea del PDF."
+
+- id: historico_sb_normal_e_imolog
+  cliente: SALCOBRAND
+  entradas:
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/Salcobrand_OC_8815368.xls"
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/ejemplos con 12 lineas tope/Salco/Salcobrand_OC_8815384.xls"
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/ejemplos con 12 lineas tope/Salco/Salcobrand_OC_8815376.xls"
+    - "paquete:03_DATOS/01_FORMATOS CSV'S (Cruz Verde & Salcobrand & Ahumada cuando funcionaba)/ejemplos con 12 lineas tope/Salco/Salcobrand_OC_8815377.xls"
+  esperado: esperados/historico_sb_normal_e_imolog.csv
+  lineas_revisar_esperadas: 0
+  notas: >
+    Esperado = líneas de esas 4 OC recortadas del CSV histórico de Order Hub (contador renumerado).
+    Cubre el destino habitual (Glosa "WMS - …" → 11019294) y el desvío IMOLOG (→ 31125175).
+    Fecha = Fecha Despacho de la OC (como el Order Hub original).
+
+# Históricos Salcobrand pendientes (html_xls; ojo 14 líneas con productos fuera del maestro reducido
+#   → no reproducibles al 100%: usar casos cuyas líneas cruzan todas, p.ej. 8815368, 8815371, 8815372, 8815376, 8815377, 8815384).
+
+# --- Con Datos logísticos de ISDIN (02_MAESTROS/Datos_Logisticos_Ref_ISDIN_Chile.xlsx, enviado aparte del maestro).
+# Solo corren donde está el archivo. Esperados revisados línea a línea: respecto del caso con el maestro oficial
+# solo se AGREGAN líneas (ninguna cambia ni desaparece) y cada una cruza por un EAN que en ese archivo indica un
+# único material de venta (motivo R07). R07 ya no se aprueba solo: `lineas_revisar_esperadas` cuenta lo que verá
+# Facturación y `confirmar_r07` simula su clic antes de comparar el CSV. El verificador independiente aprueba cada CSV.
+- id: paris_550975_con_datos_logisticos
+  cliente: PARIS
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Paris.xlsx"]
+  esperado: esperados/paris_550975_con_datos_logisticos.csv
+  fecha_preferente: 2026-10-22
+  lineas_revisar_esperadas: 11
+  motivos: [R07]
+  datos_logisticos: true
+  confirmar_r07: true
+  requiere: [datos_logisticos]
+  notas: "60/60 líneas al CSV (5 pedidos). Las 11 que no estaban en el maestro (Flavo-C Intense, Facial Mist, Acniben CC+, Body Lotion Spray, Fusion Water Magic SPF50+, packs) cruzan por EAN."
+
+- id: ripley_2325262_con_datos_logisticos
+  cliente: RIPLEY
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Ripley.xlsx"]
+  esperado: esperados/ripley_2325262_con_datos_logisticos.csv
+  lineas_revisar_esperadas: 2
+  motivos: [R07]
+  datos_logisticos: true
+  confirmar_r07: true
+  requiere: [datos_logisticos]
+  notas: "12/12: Lambdapil champú 400 ml y Facial Mist cruzan por EAN."
+
+- id: globalpharma_23142_con_datos_logisticos
+  cliente: GLOBALPHARMA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo GlobalPharma.xlsx"]
+  esperado: esperados/globalpharma_23142_con_datos_logisticos.csv
+  fecha_preferente: 2026-09-10
+  lineas_revisar_esperadas: 9
+  motivos: [R01, R07]
+  datos_logisticos: true
+  confirmar_r07: true
+  requiere: [datos_logisticos]
+  notas: "63/63; EAN y material impreso coinciden en las 9 líneas que antes no cruzaban."
+
+- id: dermotienda_OCDT-2026-00192_con_datos_logisticos
+  cliente: DERMOTIENDA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Dermotienda.xlsx"]
+  esperado: null
+  fecha_preferente: 2026-09-14
+  lineas_revisar_esperadas: 8
+  motivos: [R07, V08]
+  datos_logisticos: true
+  confirmar_r07: true
+  requiere: [datos_logisticos]
+  notas: "78/79 cruzan. Línea 70 (Woman Antiestrías 250 ml): su EAN tiene 3 materiales en Datos logísticos (690033816 y dos Velastisa antiguos) y queda para que una persona elija; nunca se resuelve sola."
+
+- id: ahumada_nuevo_82266665_con_datos_logisticos
+  cliente: AHUMADA
+  entradas: ["paquete:03_DATOS/02_Formatos OC Coresolver/Ejemplo Ahumada.pdf"]
+  esperado: null
+  lineas_revisar_esperadas: 2
+  motivos: [V08, R04]
+  datos_logisticos: true
+  confirmar_r07: true
+  requiere: [datos_logisticos]
+  notas: "Línea 1: solo trae el material impreso 690031247 (existe en Datos logísticos) → se propone pero lo confirma una persona (puede ser una versión antigua). Línea 2: código Ahumada 98433 sin EAN ni material → sin cruce."

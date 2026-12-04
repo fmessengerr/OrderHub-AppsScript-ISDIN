@@ -1,0 +1,8 @@
+node_modules/
+.clasp.json
+.DS_Store
+# Datos del challenge: uso exclusivo del evento, contienen datos personales. Nunca versionar.
+*.pdf
+*.xlsx
+*.xls
+.env

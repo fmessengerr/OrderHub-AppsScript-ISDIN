@@ -1,0 +1,29 @@
+# Formato: Preunic — XLSX tabular con VARIAS OC en un mismo archivo (columna numero_orden).
+cliente: PREUNIC
+alias: Preunic
+version: 1
+solicitante: "11088056"        # Destinatarios: PREUNIC — supuesto Q3
+lista_maestro: PREUNIC
+csv_prefijo: PREUNIC_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["numero_orden", "id_producto", "cantidad_ordenada"]
+
+lector: tabla_excel
+
+campos:
+  oc: "numero_orden"
+  fecha_entrega: "fecha_esperada_recepcion_oc"
+  codigo_cliente: "id_producto"
+  descripcion: "descripcion_producto"
+  cantidad: "cantidad_ordenada"
+
+agrupar_por: oc
+llaves: [codigo_cliente]
+
+destino:
+  modo: UNICO
+  id_destino: "31126347"
+
+notas: "2 OC en un archivo (8774871 y 8774872), 29 líneas en total."

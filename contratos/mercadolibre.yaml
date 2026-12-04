@@ -1,0 +1,34 @@
+# Formato: Mercado Libre Full — planilla de "Confirmar cantidades" (no es una OC clásica: V15).
+# La hoja de datos trae 2 filas de instrucciones bajo la cabecera: el mapeador las descarta.
+cliente: MERCADOLIBRE
+alias: Mercado Libre
+version: 1
+solicitante: "11085385"        # Destinatarios: MERCADO LIBRE — supuesto Q3
+lista_maestro: MELI            # lista vacía en el maestro: cruza por EAN / product_id
+csv_prefijo: MERCADOLIBRE_Pedidos_
+
+huella:
+  ext: [xlsx]
+  contiene: ["ID-MATERIAL-SKU", "WAREHOUSE", "UNITS"]
+
+lector: tabla_excel
+hoja: "Confirmar cantidades"
+
+campos:
+  product_id: "SKU"
+  ean: "UPC"
+  descripcion: "PRODUCT"
+  cantidad: "UNITS"
+  destino_texto: "WAREHOUSE"
+
+llaves: [ean, product_id]
+pedir_al_usuario: [oc, fecha_entrega]
+
+destino:
+  modo: UNICO
+  id_destino: "31125702"
+
+reglas:
+  documento_dudoso: "es una confirmación de envío a bodega del portal, sin nº de OC"   # V15: avisa, no bloquea (Q5 aún sin respuesta de ISDIN)
+
+notas: "COULD. 58 líneas de producto."
